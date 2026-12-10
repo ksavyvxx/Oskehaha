@@ -1,0 +1,1 @@
+const e=[{slug:"strelka",name:"Стрелка",cover:"/images/strelka-home.webp"},{slug:"center",name:"Центр",cover:"/images/jambyl-park-home.webp"},{slug:"left-bank",name:"Левый берег",cover:"/images/eco-park-home.webp"}];export{e as f};

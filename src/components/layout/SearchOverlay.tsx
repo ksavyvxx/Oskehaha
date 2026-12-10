@@ -1,0 +1,265 @@
+import { SearchField } from "@/components/search/SearchField";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useApp } from "@/context/AppContext";
+import {
+  formatDateShort,
+  normalize,
+  pluralizeStops,
+} from "@/lib/utils";
+import { tr } from "@/i18n/runtime";
+import { keepTabInsideDialog } from "@/lib/dialogFocus";
+import { Button, IconButton } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
+import { categoryMap } from "@/data/categories";
+import { VoiceSearchButton } from "@/components/search/VoiceSearch";
+
+interface SearchOverlayProps {
+  open: boolean;
+  onClose: () => void;
+  onVoice: () => void;
+}
+
+const suggestions = ["набережная", "музей", "кофе", "парк", "театр"];
+
+function ResultGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mb-3">
+      <h3 className="px-3 pb-2 pt-3 text-meta font-medium text-muted">{title}</h3>
+      <div className="space-y-0.5">{children}</div>
+    </section>
+  );
+}
+
+function ResultRow({
+  thumb,
+  title,
+  meta,
+  onClick,
+  children,
+}: {
+  thumb: ReactNode;
+  title: string;
+  meta: ReactNode;
+  onClick: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      {thumb}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-fg">{title}</span>
+        <span className="mt-0.5 block truncate text-meta text-muted">{meta}</span>
+      </span>
+      {children}
+      <Icon name="chevronRight" size={15} className="shrink-0 text-faint transition-transform group-hover:translate-x-0.5" />
+    </button>
+  );
+}
+
+export function SearchOverlay({ open, onClose, onVoice }: SearchOverlayProps) {
+  const { events, routes, getUser, places } = useApp();
+  const reducedMotion = useReducedMotion();
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const destination = useRef<string | null>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    const previousOverflow = document.body.style.overflow;
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = "hidden";
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onCloseRef.current();
+      } else if (panelRef.current) {
+        keepTabInsideDialog(event, panelRef.current);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+      returnFocus?.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  const normalized = normalize(query);
+  const placeResults = normalized
+    ? places
+        .filter(
+          (place) =>
+            normalize(place.name).includes(normalized) ||
+            normalize(place.description).includes(normalized) ||
+            normalize(place.address).includes(normalized) ||
+            place.tags.some((tag) => normalize(tag).includes(normalized)),
+        )
+        .slice(0, 4)
+    : [];
+  const eventResults = normalized
+    ? events
+        .filter(
+          (event) =>
+            normalize(event.title).includes(normalized) || normalize(event.description).includes(normalized),
+        )
+        .slice(0, 3)
+    : [];
+  const routeResults = normalized
+    ? routes
+        .filter(
+          (route) =>
+            normalize(route.title).includes(normalized) || normalize(route.description).includes(normalized),
+        )
+        .slice(0, 3)
+    : [];
+  const hasResults = placeResults.length + eventResults.length + routeResults.length > 0;
+
+  const go = (path: string) => {
+    destination.current = path;
+    onClose();
+  };
+
+  return (
+    <AnimatePresence onExitComplete={() => {
+      const path = destination.current;
+      destination.current = null;
+      if (path) navigate(path);
+    }}>
+      {open ? (
+        <div className="app-safe-x fixed inset-0 z-[110] flex justify-center pb-[env(safe-area-inset-bottom)] sm:items-start sm:px-6 sm:pt-[10vh]">
+          <motion.div
+            aria-hidden="true"
+            className="absolute inset-0 bg-scrim/55"
+            initial={reducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.14 }}
+            onClick={onClose}
+          />
+          <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={tr("Поиск по городу")}
+            tabIndex={-1}
+            initial={reducedMotion ? false : { opacity: 0.9, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: reducedMotion ? 0 : -4 }}
+            transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.2, 0.7, 0.3, 1] }}
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col overflow-hidden bg-surface sm:h-auto sm:max-h-[72vh] sm:rounded-2xl sm:border sm:border-line sm:shadow-raised"
+          >
+            <div className="app-safe-top">
+              <div className="flex items-center gap-2 p-3 sm:p-4">
+                <SearchField
+                  ref={inputRef}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  wrapperClassName="min-w-0 flex-1"
+                  aria-label={tr("Поиск по городу")}
+                />
+                <VoiceSearchButton onClick={onVoice} />
+                <IconButton icon="close" label={tr("Закрыть поиск")} onClick={onClose} />
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 sm:p-3">
+              {!normalized ? (
+                <div className="px-3 pb-4">
+                  <div className="flex flex-wrap gap-2">
+                    {suggestions.map((source) => (
+                      <button
+                        key={source}
+                        type="button"
+                        onClick={() => setQuery(tr(source))}
+                        className="chip"
+                      >
+                        {tr(source)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {placeResults.length > 0 ? (
+                <ResultGroup title={tr("Места")}>
+                  {placeResults.map((place) => (
+                    <ResultRow
+                      key={place.id}
+                      title={place.name}
+                      meta={`${categoryMap[place.category].shortLabel} · ${place.address}`}
+                      onClick={() => go(`/guide?place=${place.id}`)}
+                      thumb={<img src={place.image} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" />}
+                    />
+                  ))}
+                </ResultGroup>
+              ) : null}
+
+              {eventResults.length > 0 ? (
+                <ResultGroup title={tr("События")}>
+                  {eventResults.map((event) => (
+                    <ResultRow
+                      key={event.id}
+                      title={event.title}
+                      meta={
+                        <><time dateTime={event.dateISO}>{formatDateShort(event.dateISO)}</time> · {categoryMap[event.category].shortLabel}</>
+                      }
+                      onClick={() => go(`/events?event=${event.id}`)}
+                      thumb={
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
+                          <Icon name="events" size={18} />
+                        </span>
+                      }
+                    />
+                  ))}
+                </ResultGroup>
+              ) : null}
+
+              {routeResults.length > 0 ? (
+                <ResultGroup title={tr("Маршруты")}>
+                  {routeResults.map((route) => (
+                    <ResultRow
+                      key={route.id}
+                      title={route.title}
+                      meta={`${pluralizeStops(route.stops.length)} · ${getUser(route.authorId)?.name ?? tr("Городской автор")}`}
+                      onClick={() => go(`/routes/${route.id}`)}
+                      thumb={<img src={route.cover} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" />}
+                    />
+                  ))}
+                </ResultGroup>
+              ) : null}
+
+              {normalized && !hasResults ? (
+                <div className="px-4 py-12 text-center">
+                  <p className="text-lg font-semibold text-fg">{tr("Ничего не нашлось")}</p>
+                  <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-muted">
+                    {tr("Попробуйте «набережная», «кофе» или «музей». Или откройте весь гид и посмотрите подборку.")}
+                  </p>
+                  <Button variant="secondary" size="sm" className="mt-5" onClick={() => go("/guide")}>
+                    {tr("Открыть гид")}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+
+          </motion.div>
+        </div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
